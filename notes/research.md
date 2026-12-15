@@ -1,9 +1,33 @@
-# Estado da arte público — CASMI 2026 (fórum + notebooks, até 2026-10-28)
+# Estado da arte público — CASMI 2026 (fórum + notebooks, até 2026-11-17)
 
 Fontes: 118 tópicos do fórum e os ~20 notebooks mais votados/mais bem pontuados.
 Números entre colchetes = id do tópico; `autor/slug` = notebook no Kaggle.
 Regras e respostas da organização: `notes/competition.md`.
 As seções 1–7 são o levantamento de 15/10; a seção 0 traz o que mudou até 22/10.
+
+## Atualização 2026-11-17
+**Placar.** Melhor notebook público: **0,495** (`heliosli/casmi26-0-495-public-demo`, lido 17/11); 0,492 é a faixa comum
+(`mathleteutd/...0-492-test-set-network-rerank`, `rogersjohnson/casmi26-l4-lam035`, `alexchilton/...59-arms`). Era 0,477 em 28/10.
+Mesma linhagem; rodar o mesmo código em outra conta varia ~0,002 (guardas de tempo) [`flexonafft/casmi26-anchored-spectral-network`].
+
+**O que subiu o LB (≤ 1 molécula cada, ≈ 0,008):**
+- Rede entre espectros do teste (cosseno modificado ≥ 0,6, ≥ 6 picos; `w⁴ × Tanimoto` ao top-5 dos vizinhos): LAM 0 → 0,487; 0,25 → 0,488; 0,35 → 0,492; 0,50 → 0,484 [`mathleteutd/...`].
+  No painel offline deles o mesmo passo deu −0,0033 MRR [`flexonafft/...`]. Liberado pela organização em 26/10.
+- Overlay de biblioteca espectral externa (referência medida, 10 ppm + 0,002 Da, cosseno ≥ TAU, ≥ 4 picos → rank 1): TAU 0,85 → 0,80 vale 0,478 → 0,484; 0,75/0,90 sem mudança.
+  Bibliotecas: extlib, MassBank harmonizada, GNPS CC0 (506.939 espectros), `nakhun/casmi26-extlib2` (490.840), e180 fora do train (14.471 timsTOF).
+- Não moveram: tail rescue (0,477 → 0,471), `w_mid` 0,875 (→ 0,473), offset RRF 1 (→ 0,466), `GL_LAM` 1,5 (0,467 → 0,447), massa timsTOF (0,481 → 0,481).
+  Reranker de isômeros aprendido: 0,481 → 0,460 [`flexonafft/...`].
+- FPNet próprio com Tanimoto offline +26,5% perdeu em 7 de 7 trocas (0,418–0,443 contra 0,456); o MRR pareado offline também perdeu [`flexonafft/...`].
+
+**Regras (organização, 4–16/11).**
+- Pesos públicos só com código e dados que os reproduzam; intermediários não reproduzíveis "at your own risk" e sujeitos a desclassificação [753662, 756893, 754292].
+- MassSpecGym e MIST (só em MassSpecGym): "fine" [757307] — fecha a pendência do MIST. DreaMS oficial: ok [754610]. GNPS-NIST14-MATCHES: ok [757307, resposta cortada].
+- Índices de candidatas PubChem/COCONUT e derivados do train: ok [757309]; COCONUT, ChEBI, LIPID MAPS, NPAtlas e licença NC: ok [756064].
+- Retreinar tudo com código próprio e usar código de terceiros: conta como reprodutível [748065]. `test.parquet` visível é placeholder; o oculto é de tamanho parecido [756064].
+- Sem resposta: ICEBERG treinado com NIST'23 [745134], BMDMS-NP, `ssl_model.ckpt` do DreaMS [754610].
+
+**Validação.** Controle "verdade ausente": bônus de biblioteca custou 0,07–0,30 MRR com a estrutura-alvo removida e rendeu ~0 no LB [758541].
+c3 mais honesto = remover a molécula e seus vizinhos acima de um Tanimoto limiar (vizinho mais próximo mediano no COCONUT = 0,81) [756504].
 
 ## Atualização 2026-10-28
 **Placar.** Melhor notebook público: **0,477** (`busyaprime/lb-0-477-two-0-472-fixes-merged-the-right-way`, lido 28/10);

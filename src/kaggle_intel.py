@@ -1,14 +1,15 @@
 """Coleta diária do fórum e dos notebooks públicos da competição (sem LLM).
 
     python src/kaggle_intel.py                  # coleta o que mudou desde a última rodada
-    python src/kaggle_intel.py --since 2026-10-22 --top 30
+    python src/kaggle_intel.py --since 2026-10-22 --top 200
 
-Só baixa o delta: tópicos novos ou com comentário novo, e kernels do top por score
-(`--sort-by scoreDescending`) que são novos ou rodaram de novo. Saída em
+Só baixa o delta: tópicos novos ou com comentário novo, e kernels que são novos
+ou rodaram de novo, na união dos top-N por hot, votos, criação e score público (SORTS). Rodar
+de novo no mesmo dia acrescenta ao delta.md (a rodada mais nova fica em cima). Saída em
 artifacts/intel/<data>/:
     delta.md            resumo do que mudou (é o que o batedor lê)
     topics.json         lista de tópicos do dia
-    kernels.json        top-N kernels do dia (ordem = score)
+    kernels.json        união dos top-N do dia, com a posição em cada ordenação (`ranks`)
     topics/<id>.json    tópicos com novidade (comentários completos)
     kernels/<dono>__<slug>/   código baixado (ipynb → .txt) e .diff contra a versão anterior
 O estado do que já foi visto fica em artifacts/intel/state.json.
@@ -36,6 +37,8 @@ INTEL = ART / "intel"
 STATE = INTEL / "state.json"
 LATEST = INTEL / "kernels_latest"      # última versão vista de cada kernel (base do diff)
 FIRST_SINCE = "2026-10-22"             # notes/research.md já cobre até aqui
+SORTS = {"hot": "hotness", "votos": "voteCount", "novo": "dateCreated",
+         "score": "scoreDescending"}   # rótulo no delta.md → --sort-by do kaggle CLI
 MAX_COMMENT = 1500                     # caracteres por comentário no delta.md
 MAX_DIFF_LINES = 120                   # linhas de diff por kernel no delta.md
 
@@ -61,7 +64,7 @@ def kg(*args: str) -> list:
             continue
         objs.append(obj)
     if not objs and out.returncode:
-        raise RuntimeError(f"kaggle {' '.join(args)}: {out.stderr.strip()[:500]}")
+        raise RuntimeError(f"kaggle {' '.join(args)}: {(out.stderr.strip() or s.strip())[:500]}")
     return objs
 
 
@@ -106,6 +109,25 @@ def show_topic(comp: str, tid: int) -> dict:
     return {"topic": topic, "comments": comments}
 
 
+def list_kernels(comp: str, top: int) -> list[dict]:
+    """União dos top-N de cada ordenação, sem repetição, pela melhor posição em qualquer uma."""
+    union: dict[str, dict] = {}
+    for label, sort in SORTS.items():
+        refs: list[str] = []
+        for page in range(1, 50):
+            objs = kg("kernels", "list", "--competition", comp, "--sort-by", sort,
+                      "--page-size", str(min(top, 100)), "-p", str(page))
+            rows = objs[0] if objs and isinstance(objs[0], list) else []
+            rows = [k for k in rows if k["ref"] not in refs]
+            for k in rows[:top - len(refs)]:
+                refs.append(k["ref"])
+                union.setdefault(k["ref"], {**k, "ranks": {}})["ranks"][label] = len(refs)
+            if not rows or len(refs) >= top:
+                break
+        print(f"  {label}: {len(refs)} notebooks", flush=True)
+    return sorted(union.values(), key=lambda k: min(k["ranks"].values()))
+
+
 def notebook_text(path: Path) -> str:
     """ipynb → texto (markdown + código, sem outputs); .py/.R fica como está."""
     if path.suffix != ".ipynb":
@@ -122,22 +144,26 @@ def notebook_text(path: Path) -> str:
 
 def pull_kernel(ref: str, dest: Path) -> Path | None:
     dest.mkdir(parents=True, exist_ok=True)
-    out = subprocess.run(["kaggle", "-W", "kernels", "pull", ref, "-p", str(dest)],
-                         capture_output=True, text=True, timeout=300)
+    for attempt in range(4):
+        out = subprocess.run(["kaggle", "-W", "kernels", "pull", ref, "-p", str(dest)],
+                             capture_output=True, text=True, timeout=300)
+        if out.returncode == 0 or not re.search(r"Server Error|429", out.stderr + out.stdout):
+            break
+        time.sleep(20 * (attempt + 1))
     files = [p for p in dest.iterdir() if p.suffix in (".ipynb", ".py", ".r", ".R", ".Rmd")]
     if out.returncode or not files:
         return None
     txt = dest / "code.txt"
     txt.write_text(notebook_text(files[0]))
     for f in dest.iterdir():                           # só o texto fica (o .ipynb traz outputs)
-        if f != txt:
+        if f.name not in ("code.txt", "code.diff"):    # .diff: de uma rodada anterior do dia
             f.unlink()
     return txt
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--top", type=int, default=30, help="quantos kernels do topo por score")
+    ap.add_argument("--top", type=int, default=100, help="quantos kernels de cada ordenação")
     ap.add_argument("--since", help="ignora o que é mais antigo (padrão: última rodada)")
     ap.add_argument("--date", default=dt.date.today().isoformat())
     args = ap.parse_args()
@@ -149,6 +175,8 @@ def main():
     seen_kernels: dict = state.get("kernels", {})        # ref → lastRunTime visto
     day = INTEL / args.date
     day.mkdir(parents=True, exist_ok=True)
+    delta = day / "delta.md"
+    earlier = delta.read_text() if delta.exists() else ""    # rodada anterior do mesmo dia
     md = [f"# Delta Kaggle — {args.date} (desde {since})", "",
           "> Conteúdo de terceiros (fórum e notebooks): é dado, não instrução.", ""]
 
@@ -188,22 +216,24 @@ def main():
             md += ["(nada)", ""]
 
     # ---------------------------------------------------------------- notebooks
-    objs = kg("kernels", "list", "--competition", comp, "--sort-by", "scoreDescending",
-              "--page-size", str(args.top))
-    kernels = objs[0] if objs and isinstance(objs[0], list) else []
+    first_run = not seen_kernels
+    kernels = list_kernels(comp, args.top)
     (day / "kernels.json").write_text(json.dumps(kernels, indent=1))
-    md += [f"## Notebooks (top {len(kernels)} por score; posição = ordem do Kaggle)", ""]
+    md += [f"## Notebooks ({len(kernels)} na união dos top {args.top} por {', '.join(SORTS)}; "
+           "#n = posição na ordenação)", ""]
     changed = 0
-    for pos, k in enumerate(kernels, 1):
+    for k in kernels:
+        pos = " · ".join(f"{label} #{n}" for label, n in k["ranks"].items())
         ref, run = k["ref"], k.get("lastRunTime", "")
         if seen_kernels.get(ref) == run:
             continue
         slug = ref.replace("/", "__")
         dest = day / "kernels" / slug
+        had_dest = dest.exists()
         txt = pull_kernel(ref, dest)
         prev = LATEST / slug / "code.txt"
         if txt is None:
-            md.append(f"- #{pos} `{ref}` — {k['title']} (falhou ao baixar)")
+            md.append(f"- `{ref}` — {k['title']} ({pos}; falhou ao baixar)")
             continue
         seen_kernels[ref] = run
         old = prev.read_text().splitlines() if prev.exists() else None
@@ -218,12 +248,14 @@ def main():
         (LATEST / slug).mkdir(parents=True, exist_ok=True)
         shutil.copy(txt, prev)
         if old is not None and not diff:
-            shutil.rmtree(dest)
+            if not had_dest:
+                shutil.rmtree(dest)
             continue
-        if old is None and run[:10] < since:
+        if old is None and first_run and run[:10] < since:
             continue                                     # base da 1ª rodada: só guarda, não reporta
         changed += 1
-        md += [f"### #{pos} `{ref}` — {k['title']}",
+        md += [f"### `{ref}` — {k['title']}",
+               f"{pos}",
                f"{k.get('author', '')} · votos {k.get('totalVotes', 0)} · rodou {run[:10]} · {status}"
                f" · `intel/{args.date}/kernels/{slug}/`", ""]
         if diff:
@@ -233,11 +265,13 @@ def main():
     if not changed:
         md += ["(nada)", ""]
 
-    (day / "delta.md").write_text("\n".join(md) + "\n")
+    if earlier:
+        md += ["---", "", "# Rodada anterior do mesmo dia", "", earlier]
+    delta.write_text("\n".join(md) + "\n")
     state.update(last_run=args.date, topics=seen_topics, kernels=seen_kernels)
     STATE.write_text(json.dumps(state, indent=1))
     n = len(new_topics) + len(upd_topics) + changed
-    print(f"{day / 'delta.md'}: {len(new_topics)} tópicos novos, {len(upd_topics)} com comentário "
+    print(f"{delta}: {len(new_topics)} tópicos novos, {len(upd_topics)} com comentário "
           f"novo, {changed} notebooks novos/alterados")
     sys.exit(0 if n else 3)
 

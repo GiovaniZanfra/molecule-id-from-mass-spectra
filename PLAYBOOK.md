@@ -101,7 +101,7 @@ avalia os workers, consolida `LEARNINGS.md` e propõe a próxima campanha.
 anterior por mais que o ruído. Volta para a Fase 3.
 
 **Todo dia — Batedor (automático).** O agendador do Windows roda `src/scout.sh`:
-`src/kaggle_intel.py` baixa só o que mudou (tópicos e top-30 notebooks por score) para
+`src/kaggle_intel.py` baixa só o que mudou (tópicos e os top-100 notebooks por hot, votos, criação e score) para
 `artifacts/intel/<data>/`; se houver novidade, o batedor cruza com o registry e o `LEARNINGS.md`,
 acrescenta `## Atualização <data>` em `notes/research.md` e escreve `reports/intel/<data>.md` com
 0 ou 1 job proposto (id `p<data>`). Ele não roda experimento nem gasta GPU: o job só vira trabalho
